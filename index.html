@@ -1,0 +1,1730 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<title>Звёздный прыжок — приключение инопланетянина</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #07060f; }
+  body {
+    display: flex; align-items: center; justify-content: center;
+    font-family: "Trebuchet MS", "Segoe UI", Arial, sans-serif;
+    background: radial-gradient(1200px 700px at 50% 18%, #241a46 0%, #0a0817 60%, #05040c 100%);
+    user-select: none; -webkit-user-select: none;
+  }
+  #wrap { position: relative; line-height: 0; filter: drop-shadow(0 24px 60px rgba(0,0,0,.65)); }
+  canvas { display: block; border-radius: 16px; background: #0a0820; touch-action: none; }
+  @media (max-width: 700px) { canvas { border-radius: 0; } }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="game" aria-label="Игра «Звёздный прыжок»"></canvas></div>
+<script>
+(() => {
+"use strict";
+
+/* ============================================================
+   БАЗОВАЯ НАСТРОЙКА
+   ============================================================ */
+const W = 960;
+const H = 540;
+const TILE = 64;
+const TAU = Math.PI * 2;
+
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+let dpr = 1;
+function resize() {
+  const scale = Math.min(window.innerWidth / W, window.innerHeight / H);
+  const cw = Math.max(1, Math.floor(W * scale));
+  const ch = Math.max(1, Math.floor(H * scale));
+  canvas.style.width = cw + "px";
+  canvas.style.height = ch + "px";
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(W * dpr);
+  canvas.height = Math.round(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+}
+window.addEventListener("resize", resize);
+resize();
+
+/* ============================================================
+   ЗАГРУЗКА КАРТИНОК
+   ============================================================ */
+const IMAGE_PATHS = [
+  "assets/characters/character_purple_idle.png",
+  "assets/characters/character_purple_walk_a.png",
+  "assets/characters/character_purple_walk_b.png",
+  "assets/characters/character_purple_jump.png",
+  "assets/characters/character_purple_climb_a.png",
+  "assets/characters/character_purple_climb_b.png",
+  "assets/characters/character_purple_hit.png",
+  "assets/tiles/terrain_grass_block_top.png",
+  "assets/tiles/terrain_grass_block_top_left.png",
+  "assets/tiles/terrain_grass_block_top_right.png",
+  "assets/tiles/terrain_grass_block_left.png",
+  "assets/tiles/terrain_grass_block_right.png",
+  "assets/tiles/terrain_grass_block_center.png",
+  "assets/tiles/terrain_grass_block_bottom.png",
+  "assets/tiles/terrain_grass_block_bottom_left.png",
+  "assets/tiles/terrain_grass_block_bottom_right.png",
+  "assets/tiles/terrain_grass_horizontal_left.png",
+  "assets/tiles/terrain_grass_horizontal_middle.png",
+  "assets/tiles/terrain_grass_horizontal_right.png",
+  "assets/tiles/terrain_purple_block_top.png",
+  "assets/tiles/terrain_purple_block_top_left.png",
+  "assets/tiles/terrain_purple_block_top_right.png",
+  "assets/tiles/terrain_purple_block_left.png",
+  "assets/tiles/terrain_purple_block_right.png",
+  "assets/tiles/terrain_purple_block_center.png",
+  "assets/tiles/terrain_purple_block_bottom.png",
+  "assets/tiles/terrain_purple_block_bottom_left.png",
+  "assets/tiles/terrain_purple_block_bottom_right.png",
+  "assets/tiles/terrain_purple_horizontal_left.png",
+  "assets/tiles/terrain_purple_horizontal_middle.png",
+  "assets/tiles/terrain_purple_horizontal_right.png",
+  "assets/tiles/spikes.png",
+  "assets/tiles/ladder_top.png",
+  "assets/tiles/ladder_middle.png",
+  "assets/tiles/ladder_bottom.png",
+  "assets/tiles/coin_gold.png",
+  "assets/tiles/coin_gold_side.png",
+  "assets/tiles/flag_green_a.png",
+  "assets/tiles/flag_green_b.png",
+  "assets/tiles/flag_blue_a.png",
+  "assets/tiles/flag_blue_b.png",
+  "assets/tiles/hud_heart.png",
+  "assets/tiles/hud_heart_empty.png",
+  "assets/tiles/hud_coin.png",
+  "assets/tiles/sign_right.png",
+  "assets/tiles/sign_exit.png",
+  "assets/tiles/bush.png",
+  "assets/tiles/rock.png",
+  "assets/tiles/mushroom_red.png",
+  "assets/tiles/grass.png",
+  "assets/enemies/bee_a.png",
+  "assets/enemies/bee_b.png",
+  "assets/enemies/mouse_walk_a.png",
+  "assets/enemies/mouse_walk_b.png"
+];
+
+const img = {};
+let imagesLeft = IMAGE_PATHS.length;
+let assetsReady = false;
+
+for (const path of IMAGE_PATHS) {
+  const key = path.split("/").pop().replace(".png", "");
+  const image = new Image();
+  image.onload = image.onerror = () => {
+    imagesLeft--;
+    if (imagesLeft <= 0) {
+      assetsReady = true;
+      if (state === "loading") setState("menu");
+    }
+  };
+  image.src = path;
+  img[key] = image;
+}
+
+const CH = {
+  idle: "character_purple_idle",
+  walkA: "character_purple_walk_a",
+  walkB: "character_purple_walk_b",
+  jump: "character_purple_jump",
+  climbA: "character_purple_climb_a",
+  climbB: "character_purple_climb_b",
+  hit: "character_purple_hit"
+};
+
+/* ============================================================
+   ЗВУК
+   ============================================================ */
+const SOUND_FILES = {
+  jump: "sfx_jump.ogg",
+  coin: "sfx_coin.ogg",
+  hurt: "sfx_hurt.ogg",
+  magic: "sfx_magic.ogg",
+  select: "sfx_select.ogg",
+  gem: "sfx_gem.ogg",
+  bump: "sfx_bump.ogg"
+};
+const soundBank = {};
+for (const [name, file] of Object.entries(SOUND_FILES)) {
+  const a = new Audio("assets/sounds/" + file);
+  a.preload = "auto";
+  soundBank[name] = a;
+}
+let muted = false;
+function sfx(name, volume = 0.35) {
+  if (muted) return;
+  const base = soundBank[name];
+  if (!base) return;
+  try {
+    const a = new Audio(base.src);
+    a.volume = volume;
+    const p = a.play();
+    if (p && p.catch) p.catch(() => {});
+  } catch (e) { /* звук не критичен */ }
+}
+
+/* ============================================================
+   УТИЛИТЫ
+   ============================================================ */
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const lerp = (a, b, t) => a + (b - a) * t;
+function approach(v, target, delta) {
+  if (v < target) return Math.min(v + delta, target);
+  if (v > target) return Math.max(v - delta, target);
+  return v;
+}
+function roundRectPath(x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+function fillRound(x, y, w, h, r, fill) {
+  roundRectPath(x, y, w, h, r);
+  ctx.fillStyle = fill;
+  ctx.fill();
+}
+function strokeRound(x, y, w, h, r, stroke, lw = 1) {
+  roundRectPath(x, y, w, h, r);
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = lw;
+  ctx.stroke();
+}
+function txt(str, x, y, size, color, align = "left", weight = "700", shadow = false) {
+  ctx.save();
+  ctx.font = weight + " " + size + 'px "Trebuchet MS", "Segoe UI", Arial, sans-serif';
+  ctx.textAlign = align;
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = color;
+  if (shadow) {
+    ctx.shadowColor = "rgba(0,0,0,.55)";
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 3;
+  }
+  ctx.fillText(str, x, y);
+  ctx.restore();
+}
+function overlap(ax, ay, aw, ah, bx, by, bw, bh) {
+  return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+}
+function formatTime(sec) {
+  sec = Math.max(0, sec);
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
+}
+function makeRng(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const rng = makeRng(20261207);
+const stars = [];
+for (let i = 0; i < 120; i++) {
+  stars.push({
+    x: rng() * W,
+    y: rng() * H * 0.72,
+    r: 0.6 + rng() * 1.8,
+    ph: rng() * TAU,
+    sp: 0.6 + rng() * 2.2,
+    big: rng() > 0.88
+  });
+}
+
+/* ============================================================
+   УРОВЕНЬ
+   ============================================================ */
+const GROUND_TOP = 13 * TILE;      // 832
+const FLAG_X = 77 * TILE + 32;     // 4960
+const FLAG_BASE = 5 * TILE;        // 320
+const CHECKPOINT_X = 2470;
+const START = { x: 150, y: GROUND_TOP - 86 };
+
+const level = {
+  cols: 80,
+  rows: 15,
+  solids: new Map(),
+  spikes: [],
+  coins: [],
+  ladder: null,
+  enemies: [],
+  decor: []
+};
+
+function addSolidRect(c, r, w, h, style) {
+  for (let y = r; y < r + h; y++) {
+    for (let x = c; x < c + w; x++) level.solids.set(x + "," + y, style);
+  }
+}
+function addSpike(c, r) { level.spikes.push({ c, r }); }
+function addCoin(x, y) {
+  level.coins.push({ x, y, collected: false, ph: (level.coins.length * 1.37) % TAU });
+}
+
+// Земля (между блоками — ямы)
+addSolidRect(0, 13, 16, 2, "grass");
+addSolidRect(19, 13, 15, 2, "grass");
+addSolidRect(37, 13, 19, 2, "grass");
+addSolidRect(59, 13, 21, 2, "grass");
+
+// Верхняя площадка перед флагом
+addSolidRect(69, 5, 11, 2, "purple");
+
+// Парящие платформы
+addSolidRect(29, 11, 2, 1, "purple");
+addSolidRect(47, 11, 3, 1, "purple");
+addSolidRect(57, 11, 2, 1, "purple");
+
+// Шипы
+[23, 24, 42, 43, 50, 51, 64, 65].forEach(c => addSpike(c, 12));
+
+// Лестница (стоит чуть выше площадки, чтобы удобно сойти наверх)
+level.ladder = {
+  col: 68,
+  x: 68 * TILE + TILE / 2,
+  top: 4 * TILE,
+  bottom: 13 * TILE,
+  x1: 68 * TILE + 6,
+  x2: 68 * TILE + 58
+};
+
+// Монетки
+[[420,770],[490,770],[560,770],
+ [1050,700],[1090,664],[1130,700],
+ [1250,770],[1310,770],
+ [1490,700],[1536,660],[1582,700],
+ [1880,630],[1940,630],
+ [2210,700],[2250,660],[2290,700],
+ [2540,770],[2610,770],
+ [2710,700],[2752,660],[2794,700],
+ [3040,630],[3100,630],[3160,630],
+ [3230,700],[3264,660],[3298,700],
+ [3400,770],[3470,770],
+ [3620,700],[3680,680],[3740,700],
+ [4110,700],[4160,660],[4210,700],
+ [4280,770],[4330,770],
+ [4384,720],[4384,640],[4384,560],[4384,480],[4384,400],[4384,320],
+ [4500,260],[4560,260],[4620,260],[4700,260],[4780,260]
+].forEach(([x, y]) => addCoin(x, y));
+
+// Враги
+level.enemies = [
+  { type: "bee", x: 2050, baseY: 650, amp: 70, speed: 1.6, phase: 0.4, y: 650, dir: 1 },
+  { type: "bee", x: 3500, baseY: 645, amp: 75, speed: 1.25, phase: 2.1, y: 645, dir: 1 },
+  { type: "mouse", x: 4740, y: 320, minX: 4690, maxX: 4860, dir: 1, speed: 66 }
+];
+
+// Декор
+level.decor = [
+  { img: "sign_right", x: 322, base: GROUND_TOP, s: 1 },
+  { img: "bush", x: 245, base: GROUND_TOP, s: 1 },
+  { img: "rock", x: 690, base: GROUND_TOP, s: 0.8 },
+  { img: "mushroom_red", x: 980, base: GROUND_TOP, s: 0.8 },
+  { img: "grass", x: 1240, base: GROUND_TOP, s: 0.7 },
+  { img: "bush", x: 1680, base: GROUND_TOP, s: 0.9 },
+  { img: "rock", x: 2100, base: GROUND_TOP, s: 0.7 },
+  { img: "mushroom_red", x: 2560, base: GROUND_TOP, s: 0.75 },
+  { img: "grass", x: 2900, base: GROUND_TOP, s: 0.65 },
+  { img: "bush", x: 3400, base: GROUND_TOP, s: 0.95 },
+  { img: "rock", x: 3900, base: GROUND_TOP, s: 0.75 },
+  { img: "mushroom_red", x: 4250, base: GROUND_TOP, s: 0.7 },
+  { img: "rock", x: 4500, base: FLAG_BASE, s: 0.8 },
+  { img: "sign_exit", x: 4830, base: FLAG_BASE, s: 1 },
+  { img: "bush", x: 5075, base: FLAG_BASE, s: 0.9 }
+];
+
+const WORLD_W = level.cols * TILE;
+const WORLD_H = level.rows * TILE;
+const CAM_MAX_X = WORLD_W - W;
+const CAM_MAX_Y = WORLD_H - H;
+
+/* ============================================================
+   СОСТОЯНИЕ ИГРЫ
+   ============================================================ */
+let state = "loading";
+let overlayT = 0;
+let time = 0;
+let gameTime = 0;
+let lastFrame = performance.now();
+let shake = 0;
+let flash = 0;
+let hearts = 3;
+let coinsGot = 0;
+let checkpointActive = false;
+let checkpoint = { x: START.x, y: START.y };
+let newRecord = false;
+let bestTime = null;
+let toastText = "";
+let toastT = 0;
+let toastMax = 1;
+let confetti = [];
+let particles = [];
+let camera = { x: 0, y: CAM_MAX_Y };
+
+try {
+  const stored = localStorage.getItem("pip_best_time");
+  if (stored) bestTime = parseFloat(stored);
+  if (!isFinite(bestTime)) bestTime = null;
+} catch (e) { bestTime = null; }
+
+const player = {
+  x: START.x,
+  y: START.y,
+  w: 46,
+  h: 86,
+  vx: 0,
+  vy: 0,
+  facing: 1,
+  grounded: false,
+  coyote: 0,
+  jumpBuffer: 0,
+  jumpHeld: false,
+  climbing: false,
+  invuln: 0,
+  hitTimer: 0,
+  animTime: 0,
+  wasGrounded: false
+};
+
+let enemies = [];
+
+function resetEnemies() {
+  enemies = level.enemies.map(d => ({
+    type: d.type,
+    x: d.x,
+    baseY: d.baseY || 0,
+    y: d.baseY || d.y || 0,
+    amp: d.amp || 0,
+    speed: d.speed || 0,
+    phase: d.phase || 0,
+    minX: d.minX || 0,
+    maxX: d.maxX || 0,
+    dir: d.dir || 1
+  }));
+}
+resetEnemies();
+
+function setState(next) {
+  state = next;
+  overlayT = 0;
+}
+function showToast(text, duration) {
+  toastText = text;
+  toastT = duration;
+  toastMax = duration;
+}
+function startGame() {
+  if (!assetsReady) return;
+  resetGame();
+  setState("playing");
+  showToast("Собери монеты и доберись до флага!", 3.4);
+  sfx("select", 0.35);
+}
+function resetGame() {
+  player.x = START.x;
+  player.y = START.y;
+  player.vx = 0;
+  player.vy = 0;
+  player.facing = 1;
+  player.grounded = false;
+  player.coyote = 0;
+  player.jumpBuffer = 0;
+  player.climbing = false;
+  player.invuln = 0;
+  player.hitTimer = 0;
+  player.animTime = 0;
+  hearts = 3;
+  coinsGot = 0;
+  checkpointActive = false;
+  checkpoint = { x: START.x, y: START.y };
+  gameTime = 0;
+  shake = 0;
+  flash = 0;
+  newRecord = false;
+  particles = [];
+  confetti = [];
+  level.coins.forEach(c => { c.collected = false; });
+  resetEnemies();
+  camera.x = 0;
+  camera.y = CAM_MAX_Y;
+}
+function snapshotCamera() {
+  camera.x = clamp(player.x + player.w / 2 - W * 0.44 + player.facing * 30, 0, CAM_MAX_X);
+  camera.y = clamp(player.y + player.h / 2 - H * 0.56, 0, CAM_MAX_Y);
+}
+
+/* ============================================================
+   УПРАВЛЕНИЕ
+   ============================================================ */
+const keys = new Set();
+let jumpQueued = false;
+const isTouch = (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) || ("ontouchstart" in window);
+const touchState = { left: false, right: false, jump: false, down: false };
+const activePointers = new Map();
+
+function readInput() {
+  return {
+    left: keys.has("ArrowLeft") || keys.has("KeyA") || touchState.left,
+    right: keys.has("ArrowRight") || keys.has("KeyD") || touchState.right,
+    up: keys.has("ArrowUp") || keys.has("KeyW") || touchState.jump,
+    down: keys.has("ArrowDown") || keys.has("KeyS") || touchState.down,
+    jumpHeld: keys.has("Space") || keys.has("ArrowUp") || keys.has("KeyW") || touchState.jump
+  };
+}
+function toLogical(e) {
+  const r = canvas.getBoundingClientRect();
+  return {
+    x: (e.clientX - r.left) / Math.max(1, r.width) * W,
+    y: (e.clientY - r.top) / Math.max(1, r.height) * H
+  };
+}
+function hitControl(x, y) {
+  const dist = (cx, cy) => Math.hypot(x - cx, y - cy);
+  if (dist(78, 470) < 42) return "left";
+  if (dist(172, 470) < 42) return "right";
+  if (dist(874, 462) < 52) return "jump";
+  if (dist(792, 500) < 34) return "down";
+  return null;
+}
+function refreshTouch() {
+  touchState.left = touchState.right = touchState.jump = touchState.down = false;
+  for (const control of activePointers.values()) {
+    if (control) touchState[control] = true;
+  }
+}
+
+window.addEventListener("keydown", e => {
+  const c = e.code;
+  if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space"].includes(c)) e.preventDefault();
+
+  if (c === "KeyM") {
+    muted = !muted;
+    if (state === "playing") showToast(muted ? "Звук выключен" : "Звук включён", 1.4);
+    return;
+  }
+  if (state === "menu" && (c === "Space" || c === "Enter" || c === "KeyR")) {
+    startGame();
+    return;
+  }
+  if ((state === "win" || state === "dead") && (c === "Space" || c === "Enter" || c === "KeyR") && overlayT > 0.75) {
+    startGame();
+    return;
+  }
+  if (c === "KeyP" || c === "Escape") {
+    if (state === "playing") { setState("paused"); sfx("select", 0.2); }
+    else if (state === "paused") { setState("playing"); sfx("select", 0.2); }
+    return;
+  }
+  if (state === "paused" && (c === "Space" || c === "Enter")) {
+    setState("playing");
+    sfx("select", 0.2);
+    return;
+  }
+  if (c === "KeyR" && (state === "playing" || state === "paused")) {
+    resetGame();
+    setState("playing");
+    return;
+  }
+  if (state !== "playing") return;
+
+  if (c === "Space") {
+    keys.add("Space");
+    if (!e.repeat) jumpQueued = true;
+    return;
+  }
+  if (c === "ArrowUp" || c === "KeyW") {
+    keys.add("ArrowUp");
+    if (!e.repeat && !player.climbing) jumpQueued = true;
+    return;
+  }
+  keys.add(c);
+});
+
+window.addEventListener("keyup", e => {
+  keys.delete(e.code);
+  if (e.code === "Space") keys.delete("Space");
+  if (e.code === "ArrowUp" || e.code === "KeyW") keys.delete("ArrowUp");
+});
+
+canvas.addEventListener("pointerdown", e => {
+  e.preventDefault();
+  if (canvas.setPointerCapture) {
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+  }
+  if (state === "menu") { startGame(); return; }
+  if ((state === "win" || state === "dead") && overlayT > 0.75) { startGame(); return; }
+  if (state === "paused") { setState("playing"); return; }
+  if (state !== "playing" || !isTouch) return;
+
+  const p = toLogical(e);
+  const control = hitControl(p.x, p.y);
+  if (control) {
+    activePointers.set(e.pointerId, control);
+    if (control === "jump") jumpQueued = true;
+    refreshTouch();
+  }
+});
+canvas.addEventListener("pointermove", e => {
+  if (!activePointers.has(e.pointerId)) return;
+  const p = toLogical(e);
+  const control = hitControl(p.x, p.y);
+  if (control) activePointers.set(e.pointerId, control);
+  else activePointers.delete(e.pointerId);
+  refreshTouch();
+});
+function endPointer(e) {
+  if (activePointers.has(e.pointerId)) {
+    activePointers.delete(e.pointerId);
+    refreshTouch();
+  }
+}
+canvas.addEventListener("pointerup", endPointer);
+canvas.addEventListener("pointercancel", endPointer);
+canvas.addEventListener("pointerleave", endPointer);
+window.addEventListener("blur", () => {
+  keys.clear();
+  activePointers.clear();
+  refreshTouch();
+  if (state === "playing") setState("paused");
+});
+
+/* ============================================================
+   ФИЗИКА
+   ============================================================ */
+const GRAVITY = 2500;
+const JUMP_V = 930;
+const MAX_FALL = 1250;
+const RUN_SPEED = 335;
+const ACCEL_GROUND = 2600;
+const ACCEL_AIR = 1750;
+const FRICTION_GROUND = 3000;
+const FRICTION_AIR = 520;
+const CLIMB_SPEED = 190;
+const COYOTE = 0.1;
+const JUMP_BUFFER = 0.14;
+
+function solidAt(c, r) {
+  return level.solids.has(c + "," + r);
+}
+function ladderAt(p) {
+  const L = level.ladder;
+  if (p.x + p.w > L.x1 && p.x < L.x2 && p.y + p.h >= L.top && p.y < L.bottom) return L;
+  return null;
+}
+function collideX() {
+  const p = player;
+  if (p.vx === 0) return;
+  const top = Math.floor(p.y / TILE);
+  const bottom = Math.floor((p.y + p.h - 0.01) / TILE);
+  if (p.vx > 0) {
+    const c = Math.floor((p.x + p.w - 0.01) / TILE);
+    for (let r = top; r <= bottom; r++) {
+      if (solidAt(c, r)) {
+        p.x = c * TILE - p.w;
+        p.vx = 0;
+        return;
+      }
+    }
+  } else {
+    const c = Math.floor(p.x / TILE);
+    for (let r = top; r <= bottom; r++) {
+      if (solidAt(c, r)) {
+        p.x = (c + 1) * TILE;
+        p.vx = 0;
+        return;
+      }
+    }
+  }
+}
+function collideY() {
+  const p = player;
+  if (p.vy === 0) return;
+  const left = Math.floor(p.x / TILE);
+  const right = Math.floor((p.x + p.w - 0.01) / TILE);
+  if (p.vy > 0) {
+    const r = Math.floor((p.y + p.h - 0.01) / TILE);
+    for (let c = left; c <= right; c++) {
+      if (solidAt(c, r)) {
+        p.y = r * TILE - p.h;
+        p.vy = 0;
+        p.grounded = true;
+        return;
+      }
+    }
+  } else {
+    const r = Math.floor(p.y / TILE);
+    for (let c = left; c <= right; c++) {
+      if (solidAt(c, r)) {
+        p.y = (r + 1) * TILE;
+        p.vy = 0;
+        return;
+      }
+    }
+  }
+}
+function movePlayer(dt) {
+  const p = player;
+  const fallSpeed = p.vy;
+  p.wasGrounded = p.grounded;
+  p.grounded = false;
+  p.x += p.vx * dt;
+  collideX();
+  p.y += p.vy * dt;
+  collideY();
+  p.x = clamp(p.x, 0, WORLD_W - p.w);
+  if (!p.wasGrounded && p.grounded && fallSpeed > 320) {
+    spawnDust(p.x + p.w / 2, p.y + p.h, 7);
+  }
+  if (p.grounded) p.coyote = COYOTE;
+  else p.coyote = Math.max(0, p.coyote - dt);
+}
+
+function doJump() {
+  player.vy = -JUMP_V;
+  player.grounded = false;
+  player.coyote = 0;
+  player.jumpBuffer = 0;
+  sfx("jump", 0.22);
+  spawnDust(player.x + player.w / 2, player.y + player.h, 6);
+}
+
+function updatePlayer(dt) {
+  const p = player;
+  const input = readInput();
+  p.animTime += dt;
+  p.invuln = Math.max(0, p.invuln - dt);
+  p.hitTimer = Math.max(0, p.hitTimer - dt);
+
+  if (jumpQueued) {
+    p.jumpBuffer = JUMP_BUFFER;
+    jumpQueued = false;
+  }
+  p.jumpBuffer = Math.max(0, p.jumpBuffer - dt);
+  if (p.grounded) p.coyote = COYOTE;
+  else p.coyote = Math.max(0, p.coyote - dt);
+
+  const ladder = ladderAt(p);
+
+  if (p.climbing) {
+    if (!ladder) p.climbing = false;
+    else { updateClimb(dt, ladder, input); return; }
+  }
+
+  if (ladder && (input.up || input.down) && p.vy > -520) {
+    p.climbing = true;
+    p.vx = 0;
+    p.vy = 0;
+    p.grounded = false;
+    p.jumpBuffer = 0;
+    updateClimb(dt, ladder, input);
+    return;
+  }
+
+  if (p.jumpBuffer > 0 && (p.grounded || p.coyote > 0)) doJump();
+
+  const dir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+  if (dir !== 0) {
+    const accel = p.grounded ? ACCEL_GROUND : ACCEL_AIR;
+    p.vx = approach(p.vx, dir * RUN_SPEED, accel * dt);
+    p.facing = dir;
+  } else {
+    const friction = p.grounded ? FRICTION_GROUND : FRICTION_AIR;
+    p.vx = approach(p.vx, 0, friction * dt);
+  }
+
+  if (!input.jumpHeld && p.vy < -330) p.vy = -330;
+  p.vy = Math.min(MAX_FALL, p.vy + GRAVITY * dt);
+  movePlayer(dt);
+}
+
+function updateClimb(dt, L, input) {
+  const p = player;
+  p.vx = 0;
+  const snap = 1 - Math.exp(-16 * dt);
+  p.x += (L.x - (p.x + p.w / 2)) * snap;
+  let dir = 0;
+  if (input.up) dir -= 1;
+  if (input.down) dir += 1;
+  p.vy = dir * CLIMB_SPEED;
+  p.y += p.vy * dt;
+  p.grounded = false;
+
+  if (p.y + p.h < L.top) p.y = L.top - p.h;
+  if (p.y + p.h > L.bottom) p.y = L.bottom - p.h;
+
+  if (p.jumpBuffer > 0) {
+    p.jumpBuffer = 0;
+    p.climbing = false;
+    p.vy = -JUMP_V * 0.92;
+    p.vx = (input.right ? 1 : input.left ? -1 : 0) * RUN_SPEED * 0.85;
+    sfx("jump", 0.24);
+    spawnDust(p.x + p.w / 2, p.y + p.h, 5);
+    return;
+  }
+
+  const feet = p.y + p.h;
+  if (feet <= L.top + 10 && (input.left || input.right)) {
+    p.climbing = false;
+    p.vy = -430;
+    p.vx = (input.right ? 1 : -1) * 320;
+    return;
+  }
+  if (feet >= L.bottom - 1 && input.down) {
+    p.climbing = false;
+    p.grounded = true;
+    p.vy = 0;
+  }
+}
+
+/* ============================================================
+   ЭФФЕКТЫ
+   ============================================================ */
+function spawnDust(x, y, n) {
+  for (let i = 0; i < n; i++) {
+    if (particles.length > 240) return;
+    particles.push({
+      x, y,
+      vx: (Math.random() - 0.5) * 150,
+      vy: -Math.random() * 90,
+      life: 0.35 + Math.random() * 0.3,
+      maxLife: 0.65,
+      size: 2 + Math.random() * 3.5,
+      color: "220,214,255",
+      g: 260,
+      shape: "circle"
+    });
+  }
+}
+function spawnSparkle(x, y, color, n, speed) {
+  for (let i = 0; i < n; i++) {
+    if (particles.length > 240) return;
+    const a = Math.random() * TAU;
+    const s = speed * (0.35 + Math.random() * 0.9);
+    particles.push({
+      x, y,
+      vx: Math.cos(a) * s,
+      vy: Math.sin(a) * s - 40,
+      life: 0.35 + Math.random() * 0.45,
+      maxLife: 0.8,
+      size: 2 + Math.random() * 3,
+      color,
+      g: 320,
+      shape: Math.random() > 0.5 ? "circle" : "plus"
+    });
+  }
+}
+function updateParticles(dt) {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.life -= dt;
+    if (p.life <= 0) { particles.splice(i, 1); continue; }
+    p.vy += p.g * dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vx *= Math.pow(0.2, dt);
+  }
+}
+function spawnConfetti(n) {
+  const colors = ["#ffd166", "#ff7b9c", "#6ee7ff", "#9b8cff", "#7bffb2", "#ffffff"];
+  for (let i = 0; i < n; i++) {
+    confetti.push({
+      x: Math.random() * W,
+      y: -20 - Math.random() * H * 0.5,
+      vx: (Math.random() - 0.5) * 90,
+      vy: 90 + Math.random() * 150,
+      rot: Math.random() * TAU,
+      vr: (Math.random() - 0.5) * 8,
+      w: 5 + Math.random() * 6,
+      h: 3 + Math.random() * 5,
+      color: colors[(Math.random() * colors.length) | 0],
+      sway: Math.random() * TAU
+    });
+  }
+}
+function updateConfetti(dt) {
+  for (let i = confetti.length - 1; i >= 0; i--) {
+    const c = confetti[i];
+    c.sway += dt * 3;
+    c.x += (c.vx + Math.sin(c.sway) * 35) * dt;
+    c.y += c.vy * dt;
+    c.rot += c.vr * dt;
+    if (c.y > H + 30) confetti.splice(i, 1);
+  }
+}
+
+/* ============================================================
+   ИГРОВЫЕ СОБЫТИЯ
+   ============================================================ */
+function updateCoins() {
+  const px = player.x + player.w / 2;
+  const py = player.y + player.h / 2;
+  for (const c of level.coins) {
+    if (c.collected) continue;
+    if (Math.abs(px - c.x) < player.w / 2 + 20 && Math.abs(py - c.y) < player.h / 2 + 22) {
+      c.collected = true;
+      coinsGot++;
+      sfx("coin", 0.28);
+      spawnSparkle(c.x, c.y, "255,226,120", 8, 160);
+    }
+  }
+}
+function updateEnemies(dt) {
+  for (const e of enemies) {
+    if (e.type === "bee") {
+      e.y = e.baseY + Math.sin(gameTime * e.speed + e.phase) * e.amp;
+      e.x += Math.cos(gameTime * e.speed * 0.7 + e.phase) * 14 * dt;
+    } else if (e.type === "mouse") {
+      e.x += e.dir * e.speed * dt;
+      if (e.x < e.minX) { e.x = e.minX; e.dir = 1; }
+      if (e.x > e.maxX) { e.x = e.maxX; e.dir = -1; }
+    }
+  }
+}
+function updateCheckpoint() {
+  if (checkpointActive) return;
+  if (overlap(player.x, player.y, player.w, player.h, CHECKPOINT_X - 36, GROUND_TOP - 150, 72, 150)) {
+    checkpointActive = true;
+    checkpoint = { x: CHECKPOINT_X - 78, y: GROUND_TOP - player.h };
+    showToast("Чекпоинт! Теперь тебя не остановить", 2.6);
+    sfx("gem", 0.45);
+    spawnSparkle(CHECKPOINT_X, GROUND_TOP - 90, "120,220,255", 22, 220);
+  }
+}
+function hurtPlayer(sourceX) {
+  if (state !== "playing" || player.invuln > 0) return;
+  hearts--;
+  shake = 16;
+  flash = 1;
+  sfx("hurt", 0.42);
+  player.invuln = 1.6;
+  player.hitTimer = 0.35;
+  player.climbing = false;
+  player.grounded = false;
+  const dir = (player.x + player.w / 2 < sourceX) ? -1 : 1;
+  player.vx = dir * 260;
+  player.vy = -430;
+  spawnSparkle(player.x + player.w / 2, player.y + player.h / 2, "255,90,118", 12, 230);
+  if (hearts <= 0) setState("dead");
+}
+function updateHazards() {
+  if (player.invuln > 0) return;
+  for (const s of level.spikes) {
+    const box = { x: s.c * TILE + 5, y: s.r * TILE + 34, w: TILE - 10, h: 30 };
+    if (overlap(player.x, player.y, player.w, player.h, box.x, box.y, box.w, box.h)) {
+      hurtPlayer(s.c * TILE + 32);
+      return;
+    }
+  }
+  for (const e of enemies) {
+    if (e.type === "bee") {
+      if (overlap(player.x, player.y, player.w, player.h, e.x - 21, e.y - 17, 42, 34)) {
+        hurtPlayer(e.x);
+        return;
+      }
+    } else {
+      if (overlap(player.x, player.y, player.w, player.h, e.x - 21, e.y - 27, 42, 27)) {
+        hurtPlayer(e.x);
+        return;
+      }
+    }
+  }
+}
+function respawnAtCheckpoint() {
+  player.x = checkpoint.x;
+  player.y = checkpoint.y;
+  player.vx = 0;
+  player.vy = 0;
+  player.climbing = false;
+  player.grounded = false;
+  player.invuln = 2.1;
+  player.hitTimer = 0;
+  snapshotCamera();
+  spawnSparkle(player.x + player.w / 2, player.y + player.h / 2, "120,220,255", 18, 220);
+}
+function updateFall() {
+  if (player.y > WORLD_H + 110) {
+    hearts--;
+    flash = 1;
+    shake = 12;
+    sfx("hurt", 0.4);
+    if (hearts <= 0) { setState("dead"); return; }
+    if (!checkpointActive) {
+      player.x = START.x;
+      player.y = START.y;
+      player.vx = 0; player.vy = 0; player.climbing = false; player.grounded = false;
+      player.invuln = 2.1;
+      snapshotCamera();
+    } else {
+      respawnAtCheckpoint();
+    }
+  }
+}
+function updateCamera(dt) {
+  const tx = clamp(player.x + player.w / 2 - W * 0.44 + player.facing * 30, 0, CAM_MAX_X);
+  const ty = clamp(player.y + player.h / 2 - H * 0.56, 0, CAM_MAX_Y);
+  const kx = 1 - Math.exp(-6 * dt);
+  const ky = 1 - Math.exp(-5 * dt);
+  camera.x = lerp(camera.x, tx, kx);
+  camera.y = lerp(camera.y, ty, ky);
+}
+function winGame() {
+  if (state !== "playing") return;
+  setState("win");
+  sfx("magic", 0.55);
+  spawnConfetti(170);
+  player.vx = 0;
+  player.vy = 0;
+  player.climbing = false;
+  const t = gameTime;
+  newRecord = !bestTime || t < bestTime;
+  if (newRecord) {
+    bestTime = t;
+    try { localStorage.setItem("pip_best_time", String(t)); } catch (e) {}
+  }
+}
+function updatePlaying(dt) {
+  updatePlayer(dt);
+  updateEnemies(dt);
+  updateCoins();
+  updateCheckpoint();
+
+  if (player.x + player.w > FLAG_X - 24 && player.x < FLAG_X + 34 &&
+      player.y + player.h <= FLAG_BASE + 16) {
+    winGame();
+    return;
+  }
+
+  updateHazards();
+  if (state !== "playing") return;
+  updateFall();
+  if (state !== "playing") return;
+  updateCamera(dt);
+  updateParticles(dt);
+}
+
+/* ============================================================
+   ФОН
+   ============================================================ */
+function drawMoon(x, y, r, c1, c2) {
+  const glow = ctx.createRadialGradient(x, y, r * 0.4, x, y, r * 3.1);
+  glow.addColorStop(0, "rgba(255,225,190,0.20)");
+  glow.addColorStop(1, "rgba(255,225,190,0)");
+  ctx.fillStyle = glow;
+  ctx.beginPath(); ctx.arc(x, y, r * 3.1, 0, TAU); ctx.fill();
+
+  const g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.35, r * 0.15, x, y, r);
+  g.addColorStop(0, c1);
+  g.addColorStop(1, c2);
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+
+  ctx.save();
+  ctx.globalAlpha = 0.16;
+  ctx.fillStyle = "#8a5d63";
+  const craters = [[-0.3, 0.15, 0.20], [0.22, -0.25, 0.13], [0.18, 0.3, 0.10], [-0.12, -0.42, 0.07]];
+  for (const [dx, dy, rr] of craters) {
+    ctx.beginPath();
+    ctx.arc(x + dx * r, y + dy * r, rr * r, 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+function hillLayer(baseY, amp, freq, par, color, phase, camX) {
+  const off = camX * par;
+  ctx.beginPath();
+  ctx.moveTo(-80, H + 20);
+  for (let x = -80; x <= W + 80; x += 12) {
+    const yy = baseY
+      + Math.sin((x + off) * freq + phase) * amp
+      + Math.sin((x + off) * freq * 2.4 + phase * 1.7) * amp * 0.36;
+    ctx.lineTo(x, yy);
+  }
+  ctx.lineTo(W + 80, H + 20);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+function drawSky(camX) {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, "#090720");
+  g.addColorStop(0.34, "#211446");
+  g.addColorStop(0.62, "#4a2560");
+  g.addColorStop(0.83, "#9f4f74");
+  g.addColorStop(1, "#e58a5c");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+
+  const neb = ctx.createRadialGradient(W * 0.22, 150, 20, W * 0.22, 150, 430);
+  neb.addColorStop(0, "rgba(120,80,210,0.18)");
+  neb.addColorStop(1, "rgba(120,80,210,0)");
+  ctx.fillStyle = neb;
+  ctx.fillRect(0, 0, W, H);
+
+  for (const s of stars) {
+    const sx = ((s.x - camX * 0.012) % W + W) % W;
+    const tw = 0.5 + 0.5 * Math.sin(time * s.sp + s.ph);
+    ctx.globalAlpha = 0.25 + 0.65 * tw;
+    ctx.fillStyle = "#e8e6ff";
+    ctx.beginPath();
+    ctx.arc(sx, s.y, s.r, 0, TAU);
+    ctx.fill();
+    if (s.big) {
+      ctx.globalAlpha *= 0.7;
+      ctx.fillRect(sx - s.r * 2.4, s.y - 0.5, s.r * 4.8, 1);
+      ctx.fillRect(sx - 0.5, s.y - s.r * 2.4, 1, s.r * 4.8);
+    }
+  }
+  ctx.globalAlpha = 1;
+
+  drawMoon(772 - camX * 0.004, 112, 46, "#ffe9cd", "#e2a06d");
+  drawMoon(642 - camX * 0.007, 202, 16, "#d0fff8", "#5fbab4");
+
+  // мягкие ночные облака
+  const clouds = [
+    { x: 120, y: 150, s: 1.1, a: 0.06, sp: 5 },
+    { x: 520, y: 90, s: 0.8, a: 0.045, sp: 3 },
+    { x: 760, y: 245, s: 1.3, a: 0.05, sp: -4 }
+  ];
+  for (const c of clouds) {
+    const cx = (((c.x + time * c.sp - camX * 0.18) % (W + 500)) + W + 500) % (W + 500) - 250;
+    ctx.save();
+    ctx.globalAlpha = c.a;
+    ctx.fillStyle = "#d9c7ff";
+    ctx.translate(cx, c.y);
+    ctx.scale(c.s, c.s * 0.62);
+    ctx.beginPath();
+    ctx.arc(-55, 6, 52, 0, TAU);
+    ctx.arc(0, -12, 68, 0, TAU);
+    ctx.arc(62, 8, 48, 0, TAU);
+    ctx.arc(104, 16, 34, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  hillLayer(360, 26, 0.0042, 0.05, "#261c4a", 0.6, camX);
+  hillLayer(402, 22, 0.0082, 0.11, "#2e2156", 1.4, camX);
+  hillLayer(455, 15, 0.014, 0.18, "#1b1437", 2.2, camX);
+
+  const fog = ctx.createLinearGradient(0, 330, 0, H);
+  fog.addColorStop(0, "rgba(255,160,120,0)");
+  fog.addColorStop(1, "rgba(255,165,120,0.08)");
+  ctx.fillStyle = fog;
+  ctx.fillRect(0, 330, W, H - 330);
+}
+
+/* ============================================================
+   ОТРИСОВКА МИРА
+   ============================================================ */
+function drawTiles() {
+  const c0 = Math.max(0, Math.floor(camera.x / TILE) - 1);
+  const c1 = Math.min(level.cols - 1, Math.floor((camera.x + W) / TILE) + 1);
+  const r0 = Math.max(0, Math.floor(camera.y / TILE) - 1);
+  const r1 = Math.min(level.rows - 1, Math.floor((camera.y + H) / TILE) + 1);
+  for (let r = r0; r <= r1; r++) {
+    for (let c = c0; c <= c1; c++) {
+      const style = level.solids.get(c + "," + r);
+      if (!style) continue;
+      const up = solidAt(c, r - 1);
+      const down = solidAt(c, r + 1);
+      const left = solidAt(c - 1, r);
+      const right = solidAt(c + 1, r);
+      let suffix;
+      if (!up && !down) {
+        suffix = !left ? "horizontal_left" : !right ? "horizontal_right" : "horizontal_middle";
+      } else if (!up && !left) suffix = "block_top_left";
+      else if (!up && !right) suffix = "block_top_right";
+      else if (!up) suffix = "block_top";
+      else if (!down && !left) suffix = "block_bottom_left";
+      else if (!down && !right) suffix = "block_bottom_right";
+      else if (!down) suffix = "block_bottom";
+      else if (!left) suffix = "block_left";
+      else if (!right) suffix = "block_right";
+      else suffix = "block_center";
+      const im = img["terrain_" + style + "_" + suffix];
+      if (im && im.complete && im.naturalWidth) {
+        ctx.drawImage(im, c * TILE, r * TILE, TILE, TILE);
+      }
+    }
+  }
+}
+function drawDecor() {
+  for (const d of level.decor) {
+    const im = img[d.img];
+    if (!im || !im.complete) continue;
+    const size = TILE * (d.s || 1);
+    ctx.drawImage(im, d.x - size / 2, d.base - size, size, size);
+  }
+}
+function drawSpikes() {
+  const im = img["spikes"];
+  if (!im || !im.complete) return;
+  for (const s of level.spikes) {
+    ctx.drawImage(im, s.c * TILE, s.r * TILE, TILE, TILE);
+  }
+}
+function drawLadder() {
+  const L = level.ladder;
+  const first = Math.floor(L.top / TILE);
+  const last = Math.floor((L.bottom - 1) / TILE);
+  for (let r = first; r <= last; r++) {
+    const key = r === first ? "ladder_top" : r === last ? "ladder_bottom" : "ladder_middle";
+    const im = img[key];
+    if (im && im.complete) ctx.drawImage(im, L.col * TILE, r * TILE, TILE, TILE);
+  }
+}
+function drawCheckpoint() {
+  const x = CHECKPOINT_X;
+  const base = GROUND_TOP;
+  const poleH = 150;
+  ctx.save();
+  if (checkpointActive) {
+    const gl = ctx.createRadialGradient(x, base - 70, 8, x, base - 70, 110);
+    gl.addColorStop(0, "rgba(90,210,255,0.22)");
+    gl.addColorStop(1, "rgba(90,210,255,0)");
+    ctx.fillStyle = gl;
+    ctx.fillRect(x - 115, base - 185, 230, 230);
+  }
+  ctx.globalAlpha = checkpointActive ? 1 : 0.62;
+  ctx.fillStyle = "#f0a06d";
+  ctx.beginPath();
+  ctx.ellipse(x, base + 2, 28, 7, 0, 0, TAU);
+  ctx.fill();
+  const pg = ctx.createLinearGradient(x - 4, 0, x + 4, 0);
+  pg.addColorStop(0, "#e9eef7");
+  pg.addColorStop(0.5, "#a7b2c5");
+  pg.addColorStop(1, "#c9d2e2");
+  fillRound(x - 4, base - poleH, 8, poleH, 4, pg);
+  const frame = checkpointActive && Math.floor(time * 5) % 2 === 0 ? "flag_blue_b" : "flag_blue_a";
+  drawFlagCloth(frame, x + 1, base - poleH + 6, 56);
+  ctx.restore();
+  if (checkpointActive) {
+    ctx.save();
+    ctx.globalAlpha = 0.8;
+    ctx.fillStyle = "#9ce8ff";
+    ctx.beginPath();
+    ctx.arc(x, base - poleH - 8, 3.2, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+function drawFlagCloth(key, poleX, topY, size, flip) {
+  const im = img[key];
+  if (!im || !im.complete) return;
+  const w = size;
+  const h = size * 51 / 45;
+  ctx.save();
+  ctx.translate(poleX, topY);
+  if (flip) ctx.scale(-1, 1);
+  ctx.drawImage(im, 19, 1, 45, 51, -3, -6, w, h);
+  ctx.restore();
+}
+function drawFinishFlag(x, baseY, poleH, flagSize, t) {
+  const top = baseY - poleH;
+  const gl = ctx.createRadialGradient(x, baseY - 60, 10, x, baseY - 60, 150);
+  gl.addColorStop(0, "rgba(120,255,190,0.16)");
+  gl.addColorStop(1, "rgba(120,255,190,0)");
+  ctx.fillStyle = gl;
+  ctx.fillRect(x - 160, baseY - 210, 320, 240);
+
+  ctx.fillStyle = "rgba(0,0,0,0.28)";
+  ctx.beginPath();
+  ctx.ellipse(x, baseY + 2, 34, 8, 0, 0, TAU);
+  ctx.fill();
+
+  const pg = ctx.createLinearGradient(x - 5, 0, x + 5, 0);
+  pg.addColorStop(0, "#f4f7ff");
+  pg.addColorStop(0.45, "#a9b3c8");
+  pg.addColorStop(1, "#d6deee");
+  fillRound(x - 5, top, 10, poleH, 5, pg);
+  ctx.fillStyle = "rgba(255,255,255,0.55)";
+  ctx.fillRect(x - 2, top + 8, 2, poleH - 18);
+  const frame = Math.floor(t * 5) % 2 === 0 ? "flag_green_a" : "flag_green_b";
+  drawFlagCloth(frame, x + 2, top, flagSize);
+
+  ctx.fillStyle = "#ffd166";
+  ctx.beginPath();
+  ctx.arc(x, top - 8, 6, 0, TAU);
+  ctx.fill();
+}
+function drawCoinAt(cx, cy, ph, size, t) {
+  const bob = Math.sin(t * 3 + ph) * 5;
+  const y = cy + bob;
+  const spin = Math.cos(t * 5.5 + ph * 2);
+  const gl = ctx.createRadialGradient(cx, y, 2, cx, y, 36);
+  gl.addColorStop(0, "rgba(255,226,120,0.30)");
+  gl.addColorStop(1, "rgba(255,226,120,0)");
+  ctx.fillStyle = gl;
+  ctx.beginPath();
+  ctx.arc(cx, y, 36, 0, TAU);
+  ctx.fill();
+  ctx.save();
+  ctx.translate(cx, y);
+  ctx.scale(Math.max(0.18, Math.abs(spin)), 1);
+  const key = Math.abs(spin) < 0.3 ? "coin_gold_side" : "coin_gold";
+  ctx.drawImage(img[key], -size / 2, -size / 2, size, size);
+  ctx.restore();
+}
+function drawCoins() {
+  for (const c of level.coins) {
+    if (c.collected) continue;
+    if (c.x < camera.x - 60 || c.x > camera.x + W + 60) continue;
+    drawCoinAt(c.x, c.y, c.ph, 60, gameTime);
+  }
+}
+function drawEnemies() {
+  for (const e of enemies) {
+    if (e.x < camera.x - 80 || e.x > camera.x + W + 80) continue;
+    if (e.type === "bee") {
+      const key = Math.floor(time * 10) % 2 ? "bee_a" : "bee_b";
+      ctx.save();
+      ctx.translate(e.x, e.y);
+      ctx.rotate(Math.sin(time * 4 + e.phase) * 0.08);
+      ctx.drawImage(img[key], -34, -34, 68, 68);
+      ctx.restore();
+    } else {
+      const key = Math.floor(time * 8) % 2 ? "mouse_walk_b" : "mouse_walk_a";
+      ctx.save();
+      ctx.translate(e.x, e.y);
+      ctx.scale(e.dir < 0 ? -1 : 1, 1);
+      ctx.drawImage(img[key], -32, -62, 64, 64);
+      ctx.restore();
+    }
+  }
+}
+function drawParticles() {
+  for (const p of particles) {
+    const a = clamp(p.life / p.maxLife, 0, 1);
+    ctx.globalAlpha = a;
+    ctx.fillStyle = "rgb(" + p.color + ")";
+    if (p.shape === "plus") {
+      ctx.fillRect(p.x - p.size, p.y - 0.8, p.size * 2, 1.6);
+      ctx.fillRect(p.x - 0.8, p.y - p.size, 1.6, p.size * 2);
+    } else {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size, 0, TAU);
+      ctx.fill();
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+function drawCharImage(key, cx, feetY, scale, facing) {
+  ctx.save();
+  ctx.translate(cx, feetY);
+  ctx.scale(facing * scale, scale);
+  ctx.drawImage(img[key], -64, -126, 128, 128);
+  ctx.restore();
+}
+function drawPlayer() {
+  const p = player;
+  const cx = p.x + p.w / 2;
+  const feet = p.y + p.h;
+
+  const gl = ctx.createRadialGradient(cx, p.y + p.h * 0.5, 4, cx, p.y + p.h * 0.5, 70);
+  gl.addColorStop(0, "rgba(180,120,255,0.16)");
+  gl.addColorStop(1, "rgba(180,120,255,0)");
+  ctx.fillStyle = gl;
+  ctx.beginPath();
+  ctx.arc(cx, p.y + p.h * 0.5, 70, 0, TAU);
+  ctx.fill();
+
+  ctx.save();
+  ctx.globalAlpha = 0.28;
+  ctx.fillStyle = "#000";
+  ctx.beginPath();
+  ctx.ellipse(cx, feet + 1, p.grounded ? 27 : 18, 6, 0, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+
+  let key;
+  if (p.hitTimer > 0) key = CH.hit;
+  else if (p.climbing) {
+    if (p.vy !== 0) key = Math.floor(time * 9) % 2 ? CH.climbA : CH.climbB;
+    else key = CH.climbA;
+  } else if (!p.grounded) key = CH.jump;
+  else if (Math.abs(p.vx) > 25) key = Math.floor(p.animTime * 10) % 2 ? CH.walkA : CH.walkB;
+  else key = CH.idle;
+
+  if (p.invuln > 0 && Math.floor(time * 16) % 2 === 0) ctx.globalAlpha = 0.35;
+  drawCharImage(key, cx, feet, 1, p.facing);
+  ctx.globalAlpha = 1;
+}
+function drawConfetti() {
+  for (const c of confetti) {
+    ctx.save();
+    ctx.translate(c.x, c.y);
+    ctx.rotate(c.rot);
+    ctx.fillStyle = c.color;
+    ctx.fillRect(-c.w / 2, -c.h / 2, c.w, c.h);
+    ctx.restore();
+  }
+}
+function drawVignette() {
+  const g = ctx.createRadialGradient(W / 2, H * 0.48, H * 0.36, W / 2, H * 0.5, H * 0.95);
+  g.addColorStop(0, "rgba(0,0,0,0)");
+  g.addColorStop(1, "rgba(0,0,0,0.42)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  const top = ctx.createLinearGradient(0, 0, 0, 120);
+  top.addColorStop(0, "rgba(6,4,18,0.5)");
+  top.addColorStop(1, "rgba(6,4,18,0)");
+  ctx.fillStyle = top;
+  ctx.fillRect(0, 0, W, 120);
+}
+function drawWorld() {
+  const sx = (Math.random() * 2 - 1) * shake;
+  const sy = (Math.random() * 2 - 1) * shake;
+  ctx.save();
+  ctx.translate(-Math.round(camera.x) + sx, -Math.round(camera.y) + sy);
+  drawTiles();
+  drawDecor();
+  drawSpikes();
+  drawLadder();
+  drawCheckpoint();
+  drawFinishFlag(FLAG_X, FLAG_BASE, 250, 110, time);
+  drawCoins();
+  drawEnemies();
+  drawParticles();
+  drawPlayer();
+  ctx.restore();
+}
+
+/* ============================================================
+   ИНТЕРФЕЙС (HUD)
+   ============================================================ */
+function drawHUD() {
+  // сердца
+  for (let i = 0; i < 3; i++) {
+    const key = i < hearts ? "hud_heart" : "hud_heart_empty";
+    const im = img[key];
+    if (im && im.complete) ctx.drawImage(im, 22 + i * 42, 16, 40, 40);
+  }
+
+  // монеты
+  const coinIcon = img["hud_coin"];
+  let textX = 180;
+  if (coinIcon && coinIcon.complete) {
+    ctx.drawImage(coinIcon, 168, 22, 30, 30);
+    textX = 204;
+  }
+  txt(coinsGot + " / " + level.coins.length, textX, 48, 22, "#ffe9a8", "left", "700", true);
+
+  // таймер
+  txt(formatTime(gameTime), W - 26, 50, 27, "#f4f1ff", "right", "700", true);
+  txt("ВРЕМЯ", W - 26, 70, 11, "rgba(230,225,255,0.6)", "right", "700");
+
+  // прогресс маршрута
+  const barW = 250;
+  const barX = W / 2 - barW / 2;
+  const barY = 24;
+  fillRound(barX, barY, barW, 9, 4.5, "rgba(8,6,24,0.55)");
+  const progress = clamp(player.x / (FLAG_X - 40), 0, 1);
+  const barGrad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
+  barGrad.addColorStop(0, "#79e8ff");
+  barGrad.addColorStop(1, "#9bffb9");
+  fillRound(barX + 1.5, barY + 1.5, Math.max(6, (barW - 3) * progress), 6, 3, barGrad);
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.arc(barX + 1.5 + (barW - 3) * progress, barY + 4.5, 4, 0, TAU);
+  ctx.fill();
+  txt("ФИНИШ", barX + barW + 10, barY + 10, 10, "rgba(220,240,255,0.55)", "left", "700");
+}
+
+function drawToast() {
+  ctx.save();
+  ctx.font = '700 18px "Trebuchet MS", "Segoe UI", Arial, sans-serif';
+  const tw = ctx.measureText(toastText).width;
+  const w = Math.min(W - 80, tw + 64);
+  const x = (W - w) / 2;
+  const y = 94;
+  const a = Math.min(1, toastT / 0.35, (toastMax - toastT) / 0.18 + 0.2);
+  ctx.globalAlpha = clamp(a, 0, 1);
+  fillRound(x, y, w, 42, 21, "rgba(10,8,26,0.78)");
+  strokeRound(x, y, w, 42, 21, "rgba(255,209,102,0.6)", 1.5);
+  txt(toastText, W / 2, y + 27, 18, "#ffe9a8", "center", "700");
+  ctx.restore();
+}
+
+/* ============================================================
+   СЕНСОРНОЕ УПРАВЛЕНИЕ
+   ============================================================ */
+function drawTouchButton(x, y, r, icon, active) {
+  ctx.save();
+  ctx.globalAlpha = active ? 0.56 : 0.32;
+  ctx.fillStyle = "#f2ecff";
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, TAU);
+  ctx.fill();
+  ctx.globalAlpha = active ? 0.95 : 0.7;
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, TAU);
+  ctx.stroke();
+
+  ctx.fillStyle = "#1b1433";
+  ctx.beginPath();
+  if (icon === "left") {
+    ctx.moveTo(x - 9, y);
+    ctx.lineTo(x + 8, y - 14);
+    ctx.lineTo(x + 8, y + 14);
+  } else if (icon === "right") {
+    ctx.moveTo(x + 9, y);
+    ctx.lineTo(x - 8, y - 14);
+    ctx.lineTo(x - 8, y + 14);
+  } else if (icon === "jump") {
+    ctx.moveTo(x, y - 17);
+    ctx.lineTo(x + 15, y + 9);
+    ctx.lineTo(x - 15, y + 9);
+  } else {
+    ctx.moveTo(x, y + 13);
+    ctx.lineTo(x + 12, y - 7);
+    ctx.lineTo(x - 12, y - 7);
+  }
+  ctx.closePath();
+  ctx.fill();
+  if (icon === "jump") {
+    txt("ПРЫЖОК", x, y + 30, 11, "rgba(20,15,40,0.85)", "center", "700");
+  }
+  ctx.restore();
+}
+function drawTouchControls() {
+  drawTouchButton(78, 470, 42, "left", touchState.left);
+  drawTouchButton(172, 470, 42, "right", touchState.right);
+  drawTouchButton(874, 462, 52, "jump", touchState.jump);
+  drawTouchButton(792, 500, 34, "down", touchState.down);
+}
+
+/* ============================================================
+   ЭКРАНЫ
+   ============================================================ */
+function dimScreen(alpha) {
+  ctx.fillStyle = "rgba(6,5,16," + alpha + ")";
+  ctx.fillRect(0, 0, W, H);
+}
+function drawMenu() {
+  dimScreen(0.28);
+
+  // большой инопланетянин справа
+  const bob = Math.sin(time * 1.8) * 4;
+  const cx = 754;
+  const feet = 414 + bob * 0.5;
+  const gl = ctx.createRadialGradient(cx, feet - 170, 20, cx, feet - 170, 230);
+  gl.addColorStop(0, "rgba(150,110,255,0.30)");
+  gl.addColorStop(1, "rgba(150,110,255,0)");
+  ctx.fillStyle = gl;
+  ctx.beginPath();
+  ctx.arc(cx, feet - 170, 230, 0, TAU);
+  ctx.fill();
+  ctx.save();
+  ctx.globalAlpha = 0.3;
+  ctx.fillStyle = "#000";
+  ctx.beginPath();
+  ctx.ellipse(cx, feet + 2, 90, 14, 0, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+  drawCharImage(CH.idle, cx, feet, 3.2, -1);
+
+  // панель с текстом
+  ctx.fillStyle = "rgba(11,8,28,0.58)";
+  roundRectPath(46, 74, 548, 424, 30);
+  ctx.fill();
+  strokeRound(46, 74, 548, 424, 30, "rgba(150,130,255,0.30)", 1.5);
+
+  ctx.save();
+  ctx.shadowColor = "rgba(255,209,102,0.55)";
+  ctx.shadowBlur = 26;
+  txt("ЗВЁЗДНЫЙ", 74, 182, 68, "#ffd166", "left", "800");
+  ctx.restore();
+  ctx.save();
+  ctx.shadowColor = "rgba(120,220,255,0.55)";
+  ctx.shadowBlur = 24;
+  txt("ПРЫЖОК", 74, 254, 68, "#8ee7ff", "left", "800");
+  ctx.restore();
+  txt("приключение инопланетянина", 77, 292, 19, "rgba(232,228,255,0.82)", "left", "600");
+
+  const pulse = 0.65 + 0.35 * Math.sin(time * 4);
+  ctx.globalAlpha = pulse;
+  fillRound(74, 328, 330, 54, 27, "rgba(255,209,102,0.16)");
+  strokeRound(74, 328, 330, 54, 27, "rgba(255,209,102,0.85)", 2);
+  txt("ПРОБЕЛ или КЛИК — ИГРАТЬ", 239, 363, 18, "#ffe9a8", "center", "700");
+  ctx.globalAlpha = 1;
+
+  txt("← →  /  A D  —  бег", 80, 424, 16, "rgba(220,215,245,0.78)", "left", "600");
+  txt("↑ / W / ПРОБЕЛ  —  прыжок", 80, 452, 16, "rgba(220,215,245,0.78)", "left", "600");
+  txt("на лестнице ↑ ↓  —  карабкаться", 80, 480, 16, "rgba(220,215,245,0.78)", "left", "600");
+
+  if (bestTime) {
+    txt("Лучшее время: " + formatTime(bestTime), 570, 356, 17, "rgba(180,235,255,0.9)", "right", "700", true);
+  }
+  txt("Графика и звуки: Kenney", 570, 480, 13, "rgba(200,195,230,0.5)", "right", "600");
+}
+function drawPause() {
+  dimScreen(0.6);
+  ctx.fillStyle = "rgba(12,9,30,0.82)";
+  roundRectPath(W / 2 - 250, 150, 500, 240, 28);
+  ctx.fill();
+  strokeRound(W / 2 - 250, 150, 500, 240, 28, "rgba(150,130,255,0.45)", 1.5);
+
+  txt("ПАУЗА", W / 2, 238, 54, "#f4f1ff", "center", "800", true);
+  txt("Пробел / Esc — продолжить", W / 2, 292, 19, "rgba(225,220,250,0.85)", "center", "600");
+  txt("R — начать заново     M — звук " + (muted ? "выкл" : "вкл"), W / 2, 326, 16, "rgba(190,185,225,0.7)", "center", "600");
+  txt("Монеты: " + coinsGot + " из " + level.coins.length, W / 2, 358, 16, "rgba(255,225,150,0.85)", "center", "700");
+}
+function drawDead() {
+  dimScreen(0.66);
+  ctx.fillStyle = "rgba(30,10,26,0.85)";
+  roundRectPath(W / 2 - 300, 128, 600, 300, 30);
+  ctx.fill();
+  strokeRound(W / 2 - 300, 128, 600, 300, 30, "rgba(255,120,140,0.45)", 1.5);
+
+  txt("ИГРА ОКОНЧЕНА", W / 2, 218, 50, "#ff8fa6", "center", "800", true);
+  txt("Собранно монет: " + coinsGot + " из " + level.coins.length, W / 2, 272, 20, "rgba(240,232,250,0.9)", "center", "600");
+  txt("Время: " + formatTime(gameTime), W / 2, 304, 20, "rgba(240,232,250,0.9)", "center", "600");
+  if (overlayT > 0.75) {
+    ctx.globalAlpha = 0.6 + 0.4 * Math.sin(time * 4);
+    txt("ПРОБЕЛ / КЛИК — ПОПРОБОВАТЬ СНОВА", W / 2, 372, 18, "#ffd166", "center", "700");
+    ctx.globalAlpha = 1;
+  }
+}
+function drawWin() {
+  dimScreen(0.48);
+  ctx.fillStyle = "rgba(9,22,28,0.85)";
+  roundRectPath(W / 2 - 320, 92, 640, 372, 32);
+  ctx.fill();
+  strokeRound(W / 2 - 320, 92, 640, 372, 32, "rgba(120,255,190,0.5)", 1.8);
+
+  ctx.save();
+  ctx.shadowColor = "rgba(120,255,190,0.65)";
+  ctx.shadowBlur = 30;
+  txt("ПОБЕДА!", W / 2, 188, 66, "#9bffbe", "center", "800");
+  ctx.restore();
+  txt("Инопланетянин добрался до флага!", W / 2, 232, 19, "rgba(225,255,235,0.9)", "center", "600");
+
+  txt("Время: " + formatTime(gameTime), W / 2, 292, 26, "#ffffff", "center", "700");
+  txt("Монеты: " + coinsGot + " из " + level.coins.length, W / 2, 330, 20, "#ffe9a8", "center", "700");
+  txt("Сердца: " + hearts + " из 3", W / 2, 362, 20, "#ffb3c4", "center", "700");
+  if (newRecord) {
+    ctx.globalAlpha = 0.7 + 0.3 * Math.sin(time * 5);
+    txt("★ НОВЫЙ РЕКОРД ★", W / 2, 400, 18, "#ffd166", "center", "800");
+    ctx.globalAlpha = 1;
+  } else if (bestTime) {
+    txt("Лучшее время: " + formatTime(bestTime), W / 2, 400, 16, "rgba(180,235,255,0.8)", "center", "600");
+  }
+  if (overlayT > 0.75) {
+    ctx.globalAlpha = 0.6 + 0.4 * Math.sin(time * 4);
+    txt("ПРОБЕЛ / КЛИК — ИГРАТЬ СНОВА", W / 2, 440, 17, "#ffffff", "center", "700");
+    ctx.globalAlpha = 1;
+  }
+}
+function drawLoading() {
+  const cx = W / 2;
+  const cy = H / 2;
+  ctx.save();
+  ctx.strokeStyle = "rgba(160,140,255,0.25)";
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.arc(cx, cy - 20, 36, 0, TAU);
+  ctx.stroke();
+  ctx.strokeStyle = "#9b8cff";
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.arc(cx, cy - 20, 36, time * 3, time * 3 + 1.7);
+  ctx.stroke();
+  ctx.restore();
+  txt("ЗАГРУЗКА...", cx, cy + 66, 22, "#cfc6ff", "center", "700", true);
+}
+
+/* ============================================================
+   ОТРИСОВКА КАДРА
+   ============================================================ */
+function render() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+
+  drawSky(camera.x);
+
+  if (state === "loading") {
+    drawLoading();
+    return;
+  }
+
+  drawWorld();
+  drawVignette();
+
+  if (flash > 0) {
+    ctx.fillStyle = "rgba(255,70,100," + (flash * 0.3).toFixed(3) + ")";
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  if (state === "playing" || state === "paused") drawHUD();
+  if (state === "playing" && toastT > 0) drawToast();
+  if (isTouch && state === "playing") drawTouchControls();
+
+  if (state === "menu") drawMenu();
+  else if (state === "paused") drawPause();
+  else if (state === "dead") drawDead();
+  else if (state === "win") drawWin();
+
+  if (state === "win") drawConfetti();
+}
+
+/* ============================================================
+   ИГРОВОЙ ЦИКЛ
+   ============================================================ */
+function update(dt) {
+  time += dt;
+  overlayT += dt;
+  shake = Math.max(0, shake - dt * 62);
+  flash = Math.max(0, flash - dt * 2.1);
+
+  if (state === "playing") {
+    gameTime += dt;
+    toastT = Math.max(0, toastT - dt);
+    updatePlaying(dt);
+  } else if (state === "win") {
+    updateConfetti(dt);
+    updateParticles(dt);
+    updateCamera(dt);
+  } else if (state === "menu") {
+    updateParticles(dt);
+  }
+}
+
+function frame(now) {
+  let dt = (now - lastFrame) / 1000;
+  lastFrame = now;
+  if (!isFinite(dt) || dt < 0) dt = 0;
+  dt = Math.min(dt, 1 / 30);
+  update(dt);
+  render();
+  requestAnimationFrame(frame);
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && state === "playing") setState("paused");
+  lastFrame = performance.now();
+});
+canvas.addEventListener("contextmenu", e => e.preventDefault());
+
+lastFrame = performance.now();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
